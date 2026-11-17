@@ -1797,8 +1797,12 @@
         if (auth && auth.hash && auth.hash !== hashPass(pass, email)) {
           err.textContent = "That password doesn't match. Try again."; return;
         }
-        if (!auth || !auth.hash) { save(LS_AUTH, { hash: hashPass(pass, email) }); }
-        existing.activity.last_login = todayISO(); save(LS_MEMBER, existing);
+        // Write straight to localStorage (not save()) so this bookkeeping doesn't
+        // markDirty() and make syncOnEntry() push stale local state over a newer
+        // server copy (e.g. one written directly, or from another device) a moment later.
+        if (!auth || !auth.hash) { try { localStorage.setItem(LS_AUTH, JSON.stringify({ hash: hashPass(pass, email) })); } catch (e) {} }
+        existing.activity.last_login = todayISO();
+        try { localStorage.setItem(LS_MEMBER, JSON.stringify(existing)); } catch (e) {}
         setAuthed(true); enterApp();
         if (CLOUD) cloudSignIn(email, pass).then(function (r) {
           if (r.ok) { syncOnEntry(); }
