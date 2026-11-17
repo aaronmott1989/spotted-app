@@ -1867,8 +1867,16 @@
         try { toast("Account made. Check your email to confirm it and switch on cloud backup — your plan is saved on this device meanwhile.", "err", 6500); } catch (e) {}
       } else if (r.error && /already|registered|exists/i.test(r.error)) {
         try { toast("Looks like you already have an account — tap Log out, then Log in to sync your saved plan.", "err", 6000); } catch (e) {}
+      } else if (!r.superseded) {
+        // Any other failure (offline, blocked CDN, generic network error) was silent
+        // before this — the member saw "logged in" with no cloud account ever created
+        // and no way to know. Say so explicitly so they know to retry.
+        try { toast("You're unlocked, but cloud backup couldn't start — your plan is only on this device for now. Reopen the app on a strong connection to retry.", "err", 6500); } catch (e) {}
       }
     });
+    else {
+      try { toast("You're unlocked, but cloud backup isn't available right now — your plan is only on this device. Reopen the app later to retry.", "err", 6500); } catch (e) {}
+    }
   }
   function enterApp() {
     if (gateForSubscription()) return;       // trial ended + not subscribed → paywall, not the app
