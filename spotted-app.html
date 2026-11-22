@@ -1035,7 +1035,16 @@
     if (!CLOUD || !cloudUser) return Promise.resolve(false);
     var row = cloudRowFromLocal();
     if (!row.user_id) return Promise.resolve(false);
-    return sb.from("members").upsert(row, { onConflict: "user_id" })
+    // app_state must be merged with whatever's already on the server, not blind-
+    // overwritten: a stale/offline device's local cache is missing keys a newer
+    // write (another device, or a direct server-side edit) already set, and a
+    // plain upsert would erase those keys instead of just updating its own.
+    return sb.from("members").select("app_state").eq("user_id", row.user_id).maybeSingle()
+      .then(function (r) {
+        var serverApp = (r && r.data && r.data.app_state) || {};
+        row.app_state = Object.assign({}, serverApp, row.app_state);
+        return sb.from("members").upsert(row, { onConflict: "user_id" });
+      })
       .then(function (r) {
         if (r && r.error) { console.warn("[cloud] push:", r.error.message); return false; }
         clearDirty();                        // server now holds the latest local state
