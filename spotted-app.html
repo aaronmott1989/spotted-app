@@ -2953,14 +2953,18 @@
   }
 
   /* ---------- custom MEALS: display + builder ---------- */
-  function blankMealDraft() { return { meals: [{ name: "Meal 1", tag: "", foods: [{ f: "", a: "" }] }], note: "" }; }
+  function blankMealDraft() { return { meals: [{ name: "Meal 1", tag: "", foods: [{ f: "", a: "" }] }], note: "", totals: null }; }
 
   function renderCustomMeals(body) {
     var saved = load(LS_CUSTOM_MEALS, null);
     if (!saved || !saved.meals || !saved.meals.length || mealsEditing) { renderMealBuilder(body); return; }
-    var p = load(LS_PROFILE, null);
+    var t = saved.totals, p = load(LS_PROFILE, null);
     var html = planSwitch("meals");
-    if (p) {
+    if (t) {
+      html += '<div class="stat-grid">' +
+        tile(Math.round(t.calories).toLocaleString(), "kcal", "Daily total") + tile(t.protein, "g", "Protein") +
+        tile(t.fat, "g", "Fat") + tile(t.carbs, "g", "Carbs") + '</div>';
+    } else if (p) {
       html += '<div class="stat-grid">' +
         tile(p.calories.toLocaleString(), "kcal", "Target") + tile(p.protein, "g", "Protein") +
         tile(p.fat, "g", "Fat") + tile(p.carbs, "g", "Carbs") + '</div>';
@@ -3007,6 +3011,13 @@
     });
     html += '</div>';
     html += '<button type="button" class="add-line add-meal">＋ Add meal</button>';
+    var tt = draftMeals.totals || {};
+    html += '<div class="draft-block"><div class="draft-head"><strong style="font-size:13px;">Daily total (optional)</strong></div>' +
+      '<p class="ci-meta" style="margin:0 0 10px;">Tell us the total for your whole day and we\'ll show it at the top instead of your original target.</p>' +
+      '<div class="draft-line"><input class="t-cal" type="number" min="0" value="' + escapeAttr(tt.calories != null ? tt.calories : "") + '" placeholder="Calories (kcal)">' +
+      '<input class="t-pro" type="number" min="0" value="' + escapeAttr(tt.protein != null ? tt.protein : "") + '" placeholder="Protein (g)"></div>' +
+      '<div class="draft-line"><input class="t-carb" type="number" min="0" value="' + escapeAttr(tt.carbs != null ? tt.carbs : "") + '" placeholder="Carbs (g)">' +
+      '<input class="t-fat" type="number" min="0" value="' + escapeAttr(tt.fat != null ? tt.fat : "") + '" placeholder="Fat (g)"></div></div>';
     html += '<div class="save-bar"><button type="button" class="primary" id="save-meals">Save my plan</button>';
     if (hasSaved) html += '<button type="button" class="ghost" id="cancel-meals">Cancel</button>';
     html += '<span class="save-note" id="mb-note"></span></div>';
@@ -3027,7 +3038,12 @@
       });
       meals.push({ name: name, tag: "", foods: foods });
     });
-    draftMeals = { meals: meals, note: (draftMeals && draftMeals.note) || "" };
+    var cal = parseFloat((body.querySelector(".t-cal") || {}).value);
+    var pro = parseFloat((body.querySelector(".t-pro") || {}).value);
+    var carb = parseFloat((body.querySelector(".t-carb") || {}).value);
+    var fat = parseFloat((body.querySelector(".t-fat") || {}).value);
+    var totals = (cal > 0) ? { calories: cal, protein: pro || 0, carbs: carb || 0, fat: fat || 0 } : null;
+    draftMeals = { meals: meals, note: (draftMeals && draftMeals.note) || "", totals: totals };
   }
 
   function wireMealBuilder(body) {
@@ -3069,7 +3085,7 @@
       syncMealDraft(body);
       var meals = draftMeals.meals.filter(function (m) { return m.foods.length; });
       if (!meals.length) { document.getElementById("mb-note").textContent = "Add at least one food first."; return; }
-      save(LS_CUSTOM_MEALS, { meals: meals, note: draftMeals.note || "" });
+      save(LS_CUSTOM_MEALS, { meals: meals, note: draftMeals.note || "", totals: draftMeals.totals || null });
       mealsEditing = false; renderMeals();
     });
     var cancelBtn = document.getElementById("cancel-meals");
