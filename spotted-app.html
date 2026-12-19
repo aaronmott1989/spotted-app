@@ -2979,7 +2979,8 @@
       html += '</div>';
     });
     html += '</div>';
-    if (saved.note) html += '<div class="rule-note" style="margin-bottom:14px;">' + escapeHtml(saved.note) + '</div>';
+    if (t) html += '<div class="rule-note" style="margin-bottom:14px;">Estimated daily total: ' + Math.round(t.calories).toLocaleString() + ' kcal | ' + t.protein + 'g protein | ' + t.carbs + 'g carbs | ' + t.fat + 'g fat</div>';
+    else if (saved.note) html += '<div class="rule-note" style="margin-bottom:14px;">' + escapeHtml(saved.note) + '</div>';
     html += '<div class="save-bar"><button type="button" class="ghost" id="edit-meals">Edit / replace plan</button></div>';
     body.innerHTML = html;
     wireModeSwitch(body);
