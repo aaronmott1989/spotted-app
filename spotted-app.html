@@ -485,6 +485,7 @@
       <div class="tagline">Never lift alone.</div>
     </div>
     <div style="display:flex;align-items:center;gap:10px;">
+      <button type="button" class="theme-btn" id="refresh-btn" title="Force refresh from server">⟳ Refresh</button>
       <button type="button" class="theme-btn" id="install-btn" hidden>⬇ Install app</button>
       <div class="acct-chip" id="acct-chip"></div>
     </div>
@@ -3935,6 +3936,24 @@
       }
     });
   }
+  // Manual force-refresh: bypasses whatever's stuck (iOS PWAs often resume a
+  // frozen JS context on reopen instead of truly reloading, so a server-side
+  // update made while the app was backgrounded never lands without this).
+  function wireRefreshBtn() {
+    var btn = document.getElementById("refresh-btn");
+    if (!btn) return;
+    btn.addEventListener("click", function () {
+      if (!CLOUD || !cloudUser) { toast("Not signed in to cloud sync.", "err"); return; }
+      var orig = btn.textContent;
+      btn.disabled = true; btn.textContent = "⟳ Refreshing…";
+      cloudPull().then(function (res) {
+        btn.disabled = false; btn.textContent = orig;
+        if (res === "hit") { refreshFromCloud(); toast("Up to date."); }
+        else if (res === "empty") toast("Nothing to pull yet.");
+        else toast("Refresh failed — check connection.", "err");
+      });
+    });
+  }
   function showInstallHelp(isIOS) {
     var steps = isIOS
       ? "<li>Tap the <strong>Share</strong> button (the square with an up-arrow) at the bottom of Safari.</li><li>Scroll down and tap <strong>Add to Home Screen</strong>.</li><li>Tap <strong>Add</strong>. Spotted lands on your home screen like any app.</li>"
@@ -3972,6 +3991,14 @@
   } catch (e) {}
   // PASS 2: register service worker + manifest here for PWA/offline install.
   initPWA();
+  wireRefreshBtn();
+  // Re-pull when the app regains focus — covers the case above where reopen
+  // doesn't re-run this script at all (frozen context, not a real reload).
+  try {
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible" && isAuthed() && getMember()) syncOnEntry();
+    });
+  } catch (e) {}
   // Background: restore a persisted Supabase session so cloud sync resumes after
   // a reload without forcing re-login. Never blocks the local boot above.
   if (CLOUD) {
