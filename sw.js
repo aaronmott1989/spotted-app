@@ -6,7 +6,7 @@
    Cross-origin requests (CDN pdf.js / tesseract.js used for plan uploads) go
    straight to the network so offline mode never blocks them. Bump CACHE to
    invalidate. */
-var CACHE = "spotted-v23";
+var CACHE = "spotted-v24";
 var ASSETS = [
   "./spotted-app.html",
   "./manifest.webmanifest",
@@ -43,9 +43,14 @@ self.addEventListener("fetch", function (e) {
 
   // The app document: NETWORK-FIRST. Always try the live app when online so a
   // deploy is picked up immediately; fall back to the cached shell only offline.
+  // ponytail: plain fetch(req) still obeys HTTP cache (GitHub Pages sends
+  // Cache-Control: max-age=600 on this file), so "network-first" was silently
+  // serving a disk-cached stale copy for minutes-to-hours on devices whose
+  // WebView over-honors that header (this was the real cause of macros not
+  // updating on reopen) -- cache:"no-store" forces an actual network hit every time.
   if (req.mode === "navigate" || url.pathname.endsWith("/spotted-app.html")) {
     e.respondWith(
-      fetch(req).then(function (res) {
+      fetch(req, { cache: "no-store" }).then(function (res) {
         if (res && res.status === 200 && res.type === "basic") {
           var copy = res.clone();
           caches.open(CACHE).then(function (c) { c.put(req, copy); });
