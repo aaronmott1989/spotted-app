@@ -869,7 +869,7 @@
   // Returns true on success, false on failure. Callers that persist real member
   // data check this and surface an error instead of falsely reporting success.
   function save(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); cloudPush(); return true; }
+    try { localStorage.setItem(key, JSON.stringify(val)); cloudPush(key); return true; }
     catch (e) {
       try { toast("Couldn't save — this device's storage may be full or blocked.", "err", 4200); } catch (_) {}
       return false;
@@ -1002,10 +1002,34 @@
   var cloudUser = null;        // signed-in Supabase user, or null
   var suspendPush = false;     // guard so a pull doesn't immediately echo back
   var authGen = 0;             // bumped on logout to cancel in-flight auth calls
-  var LS_DIRTY = "spotted_dirty"; // set when local has edits not yet confirmed pushed
-  function markDirty() { try { localStorage.setItem(LS_DIRTY, "1"); } catch (e) {} }
-  function clearDirty() { try { localStorage.removeItem(LS_DIRTY); } catch (e) {} }
-  function isDirty() { try { return localStorage.getItem(LS_DIRTY) === "1"; } catch (e) { return false; } }
+  var LS_DIRTY = "spotted_dirty"; // JSON {key: timestamp} of app-state keys with an unpushed local edit
+  // ponytail: dirty used to be ONE global flag, so an edit to any single app-state key
+  // (e.g. logging a workout) made syncOnEntry() blanket-push EVERY key currently cached in
+  // localStorage — including a stale local copy of the meal plan a server-side edit had
+  // already updated — clobbering that newer row seconds later. Tracking dirty per-key means
+  // only the key actually edited locally gets pushed/protected from a pull; every other key
+  // always takes the server's copy. Past DIRTY_STALE_MS a key's edit is presumed abandoned
+  // (app killed/backgrounded before its push fired, offline, etc.) and the server wins it too.
+  var DIRTY_STALE_MS = 5 * 60 * 1000;
+  function dirtyMap() { try { return JSON.parse(localStorage.getItem(LS_DIRTY) || "{}"); } catch (e) { return {}; } }
+  function markDirty(key) {
+    try { var m = dirtyMap(); m[key] = Date.now(); localStorage.setItem(LS_DIRTY, JSON.stringify(m)); } catch (e) {}
+  }
+  function clearDirty(keys) {
+    try {
+      if (!keys) { localStorage.removeItem(LS_DIRTY); return; }
+      var m = dirtyMap();
+      keys.forEach(function (k) { delete m[k]; });
+      if (Object.keys(m).length) localStorage.setItem(LS_DIRTY, JSON.stringify(m));
+      else localStorage.removeItem(LS_DIRTY);
+    } catch (e) {}
+  }
+  function dirtyKeys() {
+    var m = dirtyMap(), now = Date.now(), out = [];
+    Object.keys(m).forEach(function (k) { if (now - m[k] < DIRTY_STALE_MS) out.push(k); });
+    return out;
+  }
+  function isDirty() { return dirtyKeys().length > 0; }
 
   // The app-state LS keys that ride inside the members.app_state JSONB column.
   function appStateKeys() {
@@ -1014,10 +1038,10 @@
   }
   // Build the full server row from local state. app_state stores each key's raw
   // serialized string, so it round-trips back byte-for-byte on pull.
-  function cloudRowFromLocal() {
+  function cloudRowFromLocal(keys) {
     var m = getMember() || {};
     var app = {};
-    appStateKeys().forEach(function (k) {
+    (keys || []).forEach(function (k) {
       try { var v = localStorage.getItem(k); if (v != null) app[k] = v; } catch (e) {}
     });
     return {
@@ -1032,9 +1056,13 @@
   }
 
   var cloudPushTimer = null;
-  function cloudPushNow() {
+  // full=true pushes every app-state key (a brand-new signup seeding a server row that
+  // doesn't exist yet); otherwise only keys with a real unsynced local edit go up, so a
+  // key this device never touched keeps whatever the server already has.
+  function cloudPushNow(full) {
     if (!CLOUD || !cloudUser) return Promise.resolve(false);
-    var row = cloudRowFromLocal();
+    var keys = full ? appStateKeys() : dirtyKeys();
+    var row = cloudRowFromLocal(keys);
     if (!row.user_id) return Promise.resolve(false);
     // app_state must be merged with whatever's already on the server, not blind-
     // overwritten: a stale/offline device's local cache is missing keys a newer
@@ -1048,14 +1076,14 @@
       })
       .then(function (r) {
         if (r && r.error) { console.warn("[cloud] push:", r.error.message); return false; }
-        clearDirty();                        // server now holds the latest local state
+        clearDirty(keys);                    // server now holds these keys' latest state
         return true;
       })
       .catch(function (e) { console.warn("[cloud] push failed:", e); return false; });
   }
-  function cloudPush() {                    // debounced, non-blocking
+  function cloudPush(key) {                 // debounced, non-blocking
     if (!CLOUD || !cloudUser || suspendPush) return;
-    markDirty();                            // local is ahead of the server until this flushes
+    markDirty(key);                         // this key is ahead of the server until it flushes
     if (cloudPushTimer) clearTimeout(cloudPushTimer);
     cloudPushTimer = setTimeout(function () { cloudPushTimer = null; cloudPushNow(); }, 900);
   }
@@ -1074,9 +1102,11 @@
         // Cache the server-authoritative trial/subscription clock for the gate (and
         // for offline). These are READ-only on the client — never pushed back up.
         cacheSubState(d.subscription_status, d.trial_expires_at);
+        var dk = dirtyKeys();  // keys with an unsynced local edit still in flight — don't clobber them
         suspendPush = true;
         try {
           appStateKeys().forEach(function (k) {
+            if (dk.indexOf(k) !== -1) return;  // local edit not pushed yet wins for this key
             try { if (app[k] != null) localStorage.setItem(k, app[k]); } catch (e) {}
           });
           save(LS_MEMBER, {
@@ -1086,7 +1116,7 @@
             engagement: d.engagement || {}, open_questions: d.open_questions || []
           });
         } finally { suspendPush = false; }
-        clearDirty();                        // local now matches the server copy
+        clearDirty(appStateKeys().filter(function (k) { return dk.indexOf(k) === -1; }));
         return "hit";
       })
       .catch(function (e) { console.warn("[cloud] pull failed:", e); return "error"; });
@@ -1108,10 +1138,17 @@
   function syncOnEntry() {
     if (!CLOUD || !cloudUser) return;
     flushPhotoQueue();                             // retry any photos that missed their upload
-    if (isDirty()) { cloudPushNow(); return; }     // preserve unsynced local edits
+    if (isDirty()) {
+      // Push only the dirty keys, then still pull — any OTHER key (e.g. a meal plan edited
+      // server-side while this device only logged a workout) needs to land too.
+      cloudPushNow().then(function () {
+        cloudPull().then(function (res) { if (res === "hit") refreshFromCloud(); });
+      });
+      return;
+    }
     cloudPull().then(function (res) {
       if (res === "hit") refreshFromCloud();       // took newer server copy
-      else if (res === "empty") cloudPushNow();    // no server row yet — seed it from local
+      else if (res === "empty") cloudPushNow(true); // no server row yet — seed it from local
       // "error": leave local untouched
     });
   }
@@ -1875,7 +1912,7 @@
       if (r.ok && r.session) {
         // Push the row FIRST (start-trial PATCHes an existing members row), then open
         // the account's one 24h trial. Idempotent server-side, so a retry is harmless.
-        cloudPushNow().then(function () { startTrialWithRetry(3); });
+        cloudPushNow(true).then(function () { startTrialWithRetry(3); });
       }
       else if (r.ok && !r.session) {
         try { toast("Account made. Check your email to confirm it and switch on cloud backup — your plan is saved on this device meanwhile.", "err", 6500); } catch (e) {}
