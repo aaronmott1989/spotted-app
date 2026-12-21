@@ -852,6 +852,7 @@
   var LS_THEME = "spotted_theme";
   var LS_PLAN_MODE = "spotted_plan_mode";       // {workout:'spotted'|'custom', meals:'spotted'|'custom'}
   var LS_CUSTOM_WORKOUT = "spotted_custom_workout"; // {days:[{name,exercises:[[name,target]]}]}
+  var LS_WORKOUT_DRAFT = "spotted_workout_draft";   // {date,day,sets:{exName:[{w,r},...]}} -- unsaved in-progress sets, survives a reload/backgrounding mid-session
   var LS_CUSTOM_MEALS = "spotted_custom_meals";     // {meals:[{name,tag,foods:[{f,a}]}], note}
   var LS_MEAL_STYLE = "spotted_meal_style";         // index into STYLES (which food set)
 
@@ -2450,10 +2451,39 @@
 
   function tfLabel(tf) { return tf === "week" ? "this week" : tf === "month" ? "this month" : tf === "year" ? "this year" : "all time"; }
 
-  function exBlock(e) {
+  // In-progress-set draft — so backgrounding the phone (or any in-app re-render)
+  // mid-workout never clears a set that wasn't "Save today's session"-ed yet.
+  function workoutDraft() {
+    try { return JSON.parse(localStorage.getItem(LS_WORKOUT_DRAFT) || "null"); } catch (e) { return null; }
+  }
+  function draftSetsFor(dayName) {
+    var d = workoutDraft();
+    return (d && d.date === todayISO() && d.day === dayName) ? d.sets : null;
+  }
+  // Overwrites the draft's rows for one exercise from its current on-screen values.
+  // Called on every keystroke and after add/remove-set, so a lost render only ever
+  // loses the last unsaved keystroke, never the whole workout.
+  function syncDraftExercise(block, dayName) {
+    try {
+      var vals = [];
+      block.querySelectorAll(".set-row").forEach(function (row) {
+        vals.push({ w: row.querySelector(".in-w").value, r: row.querySelector(".in-r").value });
+      });
+      var today = todayISO();
+      var d = workoutDraft();
+      if (!d || d.date !== today || d.day !== dayName) d = { date: today, day: dayName, sets: {} };
+      d.sets[block.dataset.ex] = vals;
+      localStorage.setItem(LS_WORKOUT_DRAFT, JSON.stringify(d));
+    } catch (e) {}
+  }
+  function clearWorkoutDraft() { try { localStorage.removeItem(LS_WORKOUT_DRAFT); } catch (e) {} }
+
+  function exBlock(e, draftSets) {
     var name = e[0], target = e[1];
     var last = lastForExercise(name);
     var setN = targetSetCount(target);
+    var draftRows = draftSets && draftSets[name];
+    if (draftRows && draftRows.length > setN) setN = draftRows.length; // keep a set the user added before it was lost
     var html = '<div class="ex-block" data-ex="' + escapeAttr(name) + '">';
     html += '<div class="ex-head"><span class="ex-name">' + escapeHtml(name) + '</span><span class="ex-target">' + escapeHtml(target) + '</span></div>';
     html += '<div class="ex-sub">';
@@ -2468,18 +2498,20 @@
     for (var i = 0; i < setN; i++) {
       var pw = last && last.sets[i] ? last.sets[i].w : "";
       var pr = last && last.sets[i] ? last.sets[i].r : "";
-      html += setRowHTML(i + 1, pw, pr);
+      html += setRowHTML(i + 1, pw, pr, draftRows && draftRows[i]);
     }
     html += '</div><button type="button" class="add-set">＋ Add set</button>';
     if (openTrend[name]) html += exTrendHTML(name, workoutTF);
     html += '</div>';
     return html;
   }
-  function setRowHTML(n, phW, phR) {
+  function setRowHTML(n, phW, phR, dv) {
+    var vw = dv && dv.w ? ' value="' + escapeAttr(dv.w) + '"' : "";
+    var vr = dv && dv.r ? ' value="' + escapeAttr(dv.r) + '"' : "";
     return '<div class="set-row"><span class="set-n">' + n + '</span>' +
-      '<input type="number" class="in-w" inputmode="decimal" step="0.5" min="0" placeholder="' + (phW !== "" ? phW : "lbs") + '">' +
+      '<input type="number" class="in-w" inputmode="decimal" step="0.5" min="0" placeholder="' + (phW !== "" ? phW : "lbs") + '"' + vw + '>' +
       '<span class="times">×</span>' +
-      '<input type="number" class="in-r" inputmode="numeric" step="1" min="0" placeholder="' + (phR !== "" ? phR : "reps") + '">' +
+      '<input type="number" class="in-r" inputmode="numeric" step="1" min="0" placeholder="' + (phR !== "" ? phR : "reps") + '"' + vr + '>' +
       '<button type="button" class="rm" title="Remove set">×</button></div>';
   }
 
@@ -2535,8 +2567,9 @@
     });
     html += '</div>';
 
+    var draftSets = draftSetsFor(day.name);
     html += '<div class="panel"><h3>' + escapeHtml(day.name) + ' · log today</h3><div id="log-list">';
-    (day.exercises || []).forEach(function (e) { html += exBlock(e); });
+    (day.exercises || []).forEach(function (e) { html += exBlock(e, draftSets); });
     html += '</div>';
     html += '<div class="save-bar"><button type="button" class="primary" id="save-session">Save today\'s session</button>' +
       '<label class="cardio-done-label" style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;">' +
@@ -2546,7 +2579,7 @@
 
     if (withAbs && p) {
       html += '<div class="panel"><h3>Ab finisher · after every session</h3><div id="ab-list">';
-      assembleAbs(p).forEach(function (e) { html += exBlock(e); });
+      assembleAbs(p).forEach(function (e) { html += exBlock(e, draftSets); });
       html += '</div><div class="rule-note">Abs recover fast — run this after every training day. Load the crunch and leg raise; add weight or reps every 1-2 weeks.</div></div>';
     } else if (!withAbs) {
       html += '<div style="margin:0 0 14px;"><button type="button" class="ghost" id="edit-workout">Edit / replace plan</button></div>';
@@ -2640,10 +2673,11 @@
         var log = block.querySelector(".set-log");
         var n = log.querySelectorAll(".set-row").length + 1;
         log.insertAdjacentHTML("beforeend", setRowHTML(n, "", ""));
-        wireSetRemoval(block);
+        wireSetRemoval(block, dayName);
+        wireDraftInputs(block, dayName);
       });
     });
-    body.querySelectorAll(".ex-block").forEach(function (block) { wireSetRemoval(block); });
+    body.querySelectorAll(".ex-block").forEach(function (block) { wireSetRemoval(block, dayName); wireDraftInputs(block, dayName); });
     body.querySelectorAll(".wk-del").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var logs = load(LS_WORKOUTS, []);
@@ -2656,13 +2690,24 @@
     if (saveBtn) saveBtn.addEventListener("click", function () { saveSession(dayName); });
   }
 
-  function wireSetRemoval(block) {
+  // Persists every set, on every keystroke, to the in-progress draft so a background/
+  // reload mid-set never loses more than the last unsaved keystroke (see LS_WORKOUT_DRAFT).
+  function wireDraftInputs(block, dayName) {
+    block.querySelectorAll(".in-w, .in-r").forEach(function (input) {
+      if (input._draftWired) return;
+      input._draftWired = true;
+      input.addEventListener("input", function () { syncDraftExercise(block, dayName); });
+    });
+  }
+
+  function wireSetRemoval(block, dayName) {
     block.querySelectorAll(".rm").forEach(function (rm) {
       rm.onclick = function () {
         var rows = block.querySelectorAll(".set-row");
-        if (rows.length <= 1) { rm.closest(".set-row").querySelectorAll("input").forEach(function (i) { i.value = ""; }); return; }
+        if (rows.length <= 1) { rm.closest(".set-row").querySelectorAll("input").forEach(function (i) { i.value = ""; }); syncDraftExercise(block, dayName); return; }
         rm.closest(".set-row").remove();
         block.querySelectorAll(".set-row .set-n").forEach(function (n, i) { n.textContent = i + 1; });
+        syncDraftExercise(block, dayName);
       };
     });
   }
@@ -2698,6 +2743,7 @@
     logs.push({ date: today, day: dayName, exercises: exercises, cardio_done: cardioDone });
     logs.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     if (!save(LS_WORKOUTS, logs)) { note.textContent = "Couldn't save — device storage may be full."; return; }
+    clearWorkoutDraft();          // session is permanently saved — the temp draft is no longer needed
     refreshMemberActivity();
     openTrend = {};
     haptic(18); celebrate();
