@@ -214,6 +214,8 @@
   .mini-link { font-size:11px; font-weight:700; color:var(--muted); background:transparent;
     border:1px solid var(--border); border-radius:6px; padding:3px 8px; cursor:pointer; text-decoration:none; }
   .mini-link.accent { color:var(--accent); }
+  .swap-panel { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+  .swap-panel .swap-reset { color:var(--accent); }
   .set-log { display:grid; gap:6px; }
   .set-row { display:grid; grid-template-columns:26px 1fr 14px 1fr auto; gap:8px; align-items:center; }
   .set-row .set-n { font-size:11px; font-weight:700; color:var(--muted); font-variant-numeric:tabular-nums; }
@@ -852,6 +854,7 @@
   var LS_THEME = "spotted_theme";
   var LS_PLAN_MODE = "spotted_plan_mode";       // {workout:'spotted'|'custom', meals:'spotted'|'custom'}
   var LS_CUSTOM_WORKOUT = "spotted_custom_workout"; // {days:[{name,exercises:[[name,target]]}]}
+  var LS_EXERCISE_SWAPS = "spotted_exercise_swaps"; // {dayKey: {templateExerciseName: [newName, newTarget]}} -- "machine's taken" manual swap, persists until swapped back
   var LS_WORKOUT_DRAFT = "spotted_workout_draft";   // {date,day,sets:{exName:[{w,r},...]}} -- unsaved in-progress sets, survives a reload/backgrounding mid-session
   var LS_CUSTOM_MEALS = "spotted_custom_meals";     // {meals:[{name,tag,foods:[{f,a}]}], note}
   var LS_MEAL_STYLE = "spotted_meal_style";         // index into STYLES (which food set)
@@ -2413,6 +2416,7 @@
   var activeDay = 0;
   var workoutTF = "week";                 // week | month | year | all
   var openTrend = {};                     // exercise name -> bool (trend expanded)
+  var openSwap = {};                      // "<dayKey>::<templateName>" -> bool (swap picker expanded)
 
   // Most recent logged session that contains this exercise (before today's unsaved edits)
   function lastForExercise(name) {
@@ -2478,22 +2482,66 @@
   }
   function clearWorkoutDraft() { try { localStorage.removeItem(LS_WORKOUT_DRAFT); } catch (e) {} }
 
-  function exBlock(e, draftSets) {
+  // Swaps let a member replace an assigned exercise ("machine's taken") with an
+  // alternative, keyed by dayKey+templateName so re-opening the day (or the plan
+  // regenerating from the same template) keeps showing the swapped-in exercise
+  // until swapped back. Persisted in LS_EXERCISE_SWAPS.
+  function exerciseSwapsFor(dayKey) { return load(LS_EXERCISE_SWAPS, {})[dayKey] || {}; }
+  function applyExerciseSwaps(dayKey, exercises) {
+    var map = exerciseSwapsFor(dayKey);
+    return (exercises || []).map(function (pair) {
+      return { templateName: pair[0], pair: map[pair[0]] || pair };
+    });
+  }
+  function libEntryByName(name) {
+    for (var g in EXERCISE_LIBRARY) {
+      var hit = EXERCISE_LIBRARY[g].filter(function (e) { return e.name === name; })[0];
+      if (hit) return { group: g, ex: hit };
+    }
+    return null;
+  }
+  // Same-muscle-group alternatives, filtered to the member's equipment/injuries/level
+  // when we have a profile. Falls back to the whole library for freeform custom-plan names.
+  function exerciseAlternatives(templateName, currentName, excludeNames) {
+    var p = load(LS_PROFILE, null);
+    var equip = p ? memberEquipment(p) : null, injuries = p ? (p.injuries || []) : [], level = p ? (expRank[p.experience] || 0) : 2;
+    var hit = libEntryByName(templateName) || libEntryByName(currentName);
+    var pool = hit ? EXERCISE_LIBRARY[hit.group] : Object.keys(EXERCISE_LIBRARY).reduce(function (a, g) { return a.concat(EXERCISE_LIBRARY[g]); }, []);
+    return pool.filter(function (e) {
+      if (e.name === currentName || (excludeNames || []).indexOf(e.name) >= 0) return false;
+      return !equip || exEligible(e, equip, injuries, level);
+    });
+  }
+  function exSwapHTML(templateName, currentName, excludeNames) {
+    var opts = exerciseAlternatives(templateName, currentName, excludeNames);
+    var html = '<div class="swap-panel">';
+    html += opts.length ? opts.map(function (e) {
+      return '<button type="button" class="mini-link swap-pick" data-name="' + escapeAttr(e.name) + '" data-target="' + escapeAttr(e.default_target) + '">' + escapeHtml(e.name) + '</button>';
+    }).join("") : '<span class="ci-meta">No alternatives for your equipment.</span>';
+    if (currentName !== templateName) html += '<button type="button" class="mini-link swap-reset">↺ Reset to ' + escapeHtml(templateName) + '</button>';
+    html += '</div>';
+    return html;
+  }
+  function exBlock(e, draftSets, templateName, dayKey, excludeNames) {
     var name = e[0], target = e[1];
+    templateName = templateName || name; dayKey = dayKey || "";
+    var swapKey = dayKey + "::" + templateName;
     var last = lastForExercise(name);
     var setN = targetSetCount(target);
     var draftRows = draftSets && draftSets[name];
     if (draftRows && draftRows.length > setN) setN = draftRows.length; // keep a set the user added before it was lost
-    var html = '<div class="ex-block" data-ex="' + escapeAttr(name) + '">';
+    var html = '<div class="ex-block" data-ex="' + escapeAttr(name) + '" data-ex-base="' + escapeAttr(templateName) + '" data-swap-day="' + escapeAttr(dayKey) + '">';
     html += '<div class="ex-head"><span class="ex-name">' + escapeHtml(name) + '</span><span class="ex-target">' + escapeHtml(target) + '</span></div>';
     html += '<div class="ex-sub">';
     html += last
       ? '<span class="last-chip">Last <b>' + fmtSets(last.sets) + '</b> · ' + shortDate(last.date) + '</span>'
       : '<span class="last-chip">No history yet — first log sets your baseline.</span>';
     html += '<span class="ex-links">' +
+      '<button type="button" class="mini-link swap-toggle">Swap</button>' +
       '<button type="button" class="mini-link accent trend-toggle">Trend</button>' +
       '<a class="mini-link" href="' + ytLink(name) + '" target="_blank" rel="noopener">Watch how</a></span>';
     html += '</div>';
+    if (openSwap[swapKey]) html += exSwapHTML(templateName, name, excludeNames);
     html += '<div class="set-log">';
     for (var i = 0; i < setN; i++) {
       var pw = last && last.sets[i] ? last.sets[i].w : "";
@@ -2568,8 +2616,10 @@
     html += '</div>';
 
     var draftSets = draftSetsFor(day.name);
+    var dayExList = applyExerciseSwaps(day.name, day.exercises);
+    var dayExNames = dayExList.map(function (x) { return x.pair[0]; });
     html += '<div class="panel"><h3>' + escapeHtml(day.name) + ' · log today</h3><div id="log-list">';
-    (day.exercises || []).forEach(function (e) { html += exBlock(e, draftSets); });
+    dayExList.forEach(function (item) { html += exBlock(item.pair, draftSets, item.templateName, day.name, dayExNames); });
     html += '</div>';
     html += '<div class="save-bar"><button type="button" class="primary" id="save-session">Save today\'s session</button>' +
       '<label class="cardio-done-label" style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;">' +
@@ -2578,8 +2628,10 @@
     html += '</div>';
 
     if (withAbs && p) {
+      var absExList = applyExerciseSwaps("Abs", assembleAbs(p));
+      var absExNames = absExList.map(function (x) { return x.pair[0]; });
       html += '<div class="panel"><h3>Ab finisher · after every session</h3><div id="ab-list">';
-      assembleAbs(p).forEach(function (e) { html += exBlock(e, draftSets); });
+      absExList.forEach(function (item) { html += exBlock(item.pair, draftSets, item.templateName, "Abs", absExNames); });
       html += '</div><div class="rule-note">Abs recover fast — run this after every training day. Load the crunch and leg raise; add weight or reps every 1-2 weeks.</div></div>';
     } else if (!withAbs) {
       html += '<div style="margin:0 0 14px;"><button type="button" class="ghost" id="edit-workout">Edit / replace plan</button></div>';
@@ -2598,6 +2650,7 @@
     body.innerHTML = html;
     wireModeSwitch(body);
     wireWorkout(day.name);
+    wireSwap(body);
     wireCardioControls();
     var editBtn = document.getElementById("edit-workout");
     if (editBtn) editBtn.addEventListener("click", function () {
@@ -2655,7 +2708,7 @@
   function wireWorkout(dayName) {
     var body = document.getElementById("workout-body");
     body.querySelectorAll(".day-tab").forEach(function (t) {
-      t.addEventListener("click", function () { activeDay = parseInt(t.dataset.day, 10); openTrend = {}; renderWorkout(); });
+      t.addEventListener("click", function () { activeDay = parseInt(t.dataset.day, 10); openTrend = {}; openSwap = {}; renderWorkout(); });
     });
     body.querySelectorAll(".tf-btn").forEach(function (t) {
       t.addEventListener("click", function () { workoutTF = t.dataset.tf; renderWorkout(); });
@@ -2688,6 +2741,35 @@
     });
     var saveBtn = document.getElementById("save-session");
     if (saveBtn) saveBtn.addEventListener("click", function () { saveSession(dayName); });
+  }
+
+  // "Machine's taken" swap: pick an alternative exercise for one slot. Keyed by the
+  // block's own dayKey (day name, or "Abs") so log-list and ab-list swaps never collide.
+  function wireSwap(body) {
+    body.querySelectorAll(".ex-block").forEach(function (block) {
+      var templateName = block.dataset.exBase, dayKey = block.dataset.swapDay;
+      var swapKey = dayKey + "::" + templateName;
+      var toggle = block.querySelector(".swap-toggle");
+      if (toggle) toggle.addEventListener("click", function () { openSwap[swapKey] = !openSwap[swapKey]; renderWorkout(); });
+      block.querySelectorAll(".swap-pick").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var all = load(LS_EXERCISE_SWAPS, {});
+          if (!all[dayKey]) all[dayKey] = {};
+          all[dayKey][templateName] = [btn.dataset.name, btn.dataset.target];
+          save(LS_EXERCISE_SWAPS, all);
+          openSwap[swapKey] = false;
+          renderWorkout();
+        });
+      });
+      var resetBtn = block.querySelector(".swap-reset");
+      if (resetBtn) resetBtn.addEventListener("click", function () {
+        var all = load(LS_EXERCISE_SWAPS, {});
+        if (all[dayKey]) delete all[dayKey][templateName];
+        save(LS_EXERCISE_SWAPS, all);
+        openSwap[swapKey] = false;
+        renderWorkout();
+      });
+    });
   }
 
   // Persists every set, on every keystroke, to the in-progress draft so a background/
