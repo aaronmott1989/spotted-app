@@ -188,6 +188,9 @@
   .meal-name .tag { font-size:11px; color:var(--muted); font-weight:600; margin-left:6px; }
   .food-row { display:grid; grid-template-columns:1fr auto; gap:10px; font-size:14px; padding:3px 0; color:var(--text); }
   .food-row .amt { color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .food-row-note { padding:3px 0; font-size:14px; color:var(--text); }
+  .food-row-note .food-note-label { font-weight:600; }
+  .food-row-note .food-note-body { display:block; font-size:13px; line-height:1.4; color:var(--text); margin-top:2px; white-space:normal; word-break:break-word; }
   /* Workout */
   .ex-row { display:grid; grid-template-columns:1fr auto auto; gap:10px; align-items:center;
     font-size:14px; padding:9px 0; border-bottom:1px solid var(--border); }
@@ -208,6 +211,7 @@
   .ex-head .ex-name { font-weight:700; font-size:15px; }
   .ex-head .ex-target { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .ex-sub { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:4px 0 10px; }
+  .ex-rule { font-size:12px; color:var(--muted); line-height:1.4; margin:0 0 10px; }
   .last-chip { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
   .last-chip b { color:var(--accent); font-weight:700; }
   .ex-links { display:flex; gap:8px; margin-left:auto; }
@@ -2426,6 +2430,19 @@
       notes:notes, missing:missing, empty:false, fatName:(fatF?fatF.name:null), greensName:(greens?greens.name:null), fruitName:(fruit?fruit.name:null) };
   }
 
+  // A short amount ("150g", "2") renders as a compact name/amount row. A longer
+  // descriptive note (supplement timing, a code, a reminder) renders full-width
+  // in the same font as the food name instead of squeezed into the nowrap amount
+  // column, where it used to run off-screen on mobile.
+  function foodRowHTML(fd) {
+    var f = escapeHtml(fd.f), a = fd.a || "";
+    if (a.length > 22) {
+      return '<div class="food-row-note"><span class="food-note-label">' + f + '</span>' +
+        '<span class="food-note-body">' + escapeHtml(a) + '</span></div>';
+    }
+    return '<div class="food-row"><span>' + f + '</span><span class="amt">' + escapeHtml(a) + '</span></div>';
+  }
+
   function styleIndex() { var i = load(LS_MEAL_STYLE, 0); return ((i % STYLES.length) + STYLES.length) % STYLES.length; }
 
   function renderMeals() {
@@ -2465,9 +2482,7 @@
     b.meals.forEach(function (m) {
       html += '<div class="meal"><div class="meal-name">' + escapeHtml(m.name) +
         (m.tag ? '<span class="tag">' + escapeHtml(m.tag) + '</span>' : "") + '</div>';
-      m.foods.filter(Boolean).forEach(function (fd) {
-        html += '<div class="food-row"><span>' + escapeHtml(fd.f) + '</span><span class="amt">' + escapeHtml(fd.a) + '</span></div>';
-      });
+      m.foods.filter(Boolean).forEach(function (fd) { html += foodRowHTML(fd); });
       html += '</div>';
     });
     html += '</div>';
@@ -2602,7 +2617,28 @@
     html += '</div>';
     return html;
   }
-  function exBlock(e, draftSets, templateName, dayKey, excludeNames) {
+  // Derives the coach's hypertrophy rule for one exercise straight from its target
+  // string's own markers (top+back-off / RIR n-n / to failure / dropset), so a
+  // custom plan's per-exercise rule never drifts from the one instructions panel
+  // it was transcribed from. Only shown for custom/coached plans (showRules).
+  function exerciseRuleNote(target) {
+    var t = target || "";
+    if (/top\+back-off/i.test(t)) {
+      return "Compound — rest 2-3 min between sets. Warm up first (ramp 50%→90% of working weight). Top set: heaviest weight, low end of the rep range, max effort, RIR 0-1. Back-off set: lighter weight, high end of the rep range, strict controlled form, RIR 0-1.";
+    }
+    var rirM = t.match(/RIR\s*(\d)-(\d)/i);
+    if (rirM) {
+      return "Isolation — rest 60-90 sec. All sets at RIR " + rirM[1] + "-" + rirM[2] + " — always leave " + rirM[1] + "-" + rirM[2] + " reps in the tank, don't push to failure here.";
+    }
+    if (/to failure/i.test(t)) {
+      return "Isolation — rest 60-90 sec. Every set taken to failure with strict, controlled form — no bouncing or momentum.";
+    }
+    if (/dropset/i.test(t)) {
+      return "Isolation — rest 60-90 sec. Work each set to RIR 1-2, then on the last set drop the weight immediately (no rest) and keep going for extra reps.";
+    }
+    return "Isolation — rest 60-90 sec. Set 1: moderate effort, RIR 1-2. Set 2: same or slightly heavier, same reps, RIR 1-2. Set 3: push to failure with proper form.";
+  }
+  function exBlock(e, draftSets, templateName, dayKey, excludeNames, showRules) {
     var name = e[0], target = e[1];
     templateName = templateName || name; dayKey = dayKey || "";
     var swapKey = dayKey + "::" + templateName;
@@ -2612,6 +2648,7 @@
     if (draftRows && draftRows.length > setN) setN = draftRows.length; // keep a set the user added before it was lost
     var html = '<div class="ex-block" data-ex="' + escapeAttr(name) + '" data-ex-base="' + escapeAttr(templateName) + '" data-swap-day="' + escapeAttr(dayKey) + '">';
     html += '<div class="ex-head"><span class="ex-name">' + escapeHtml(name) + '</span><span class="ex-target">' + escapeHtml(target) + '</span></div>';
+    if (showRules) html += '<div class="ex-rule">' + escapeHtml(exerciseRuleNote(target)) + '</div>';
     html += '<div class="ex-sub">';
     html += last
       ? '<span class="last-chip">Last <b>' + fmtSets(last.sets) + '</b> · ' + shortDate(last.date) + '</span>'
@@ -2704,11 +2741,12 @@
     });
     html += '</div>';
 
+    var showRules = !!plan.instructions; // only the coached/custom plan carries per-exercise rules
     var draftSets = draftSetsFor(day.name);
     var dayExList = applyExerciseSwaps(day.name, day.exercises);
     var dayExNames = dayExList.map(function (x) { return x.pair[0]; });
     html += '<div class="panel"><h3>' + escapeHtml(day.name) + ' · log today</h3><div id="log-list">';
-    dayExList.forEach(function (item) { html += exBlock(item.pair, draftSets, item.templateName, day.name, dayExNames); });
+    dayExList.forEach(function (item) { html += exBlock(item.pair, draftSets, item.templateName, day.name, dayExNames, showRules); });
     html += '</div>';
     html += '<div class="save-bar"><button type="button" class="primary" id="save-session">Save today\'s session</button>' +
       '<label class="cardio-done-label" style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;">' +
@@ -2720,7 +2758,7 @@
       var absExList = applyExerciseSwaps("Abs", assembleAbs(p));
       var absExNames = absExList.map(function (x) { return x.pair[0]; });
       html += '<div class="panel"><h3>Ab finisher · after every session</h3><div id="ab-list">';
-      absExList.forEach(function (item) { html += exBlock(item.pair, draftSets, item.templateName, "Abs", absExNames); });
+      absExList.forEach(function (item) { html += exBlock(item.pair, draftSets, item.templateName, "Abs", absExNames, showRules); });
       html += '</div><div class="rule-note">Abs recover fast — run this after every training day. Load the crunch and leg raise; add weight or reps every 1-2 weeks.</div></div>';
     } else if (!withAbs) {
       html += '<div style="margin:0 0 14px;"><button type="button" class="ghost" id="edit-workout">Edit / replace plan</button></div>';
@@ -3234,9 +3272,7 @@
     saved.meals.forEach(function (m) {
       html += '<div class="meal"><div class="meal-name">' + escapeHtml(m.name) +
         (m.tag ? '<span class="tag">' + escapeHtml(m.tag) + '</span>' : "") + '</div>';
-      (m.foods || []).forEach(function (fd) {
-        html += '<div class="food-row"><span>' + escapeHtml(fd.f) + '</span><span class="amt">' + escapeHtml(fd.a || "") + '</span></div>';
-      });
+      (m.foods || []).forEach(function (fd) { html += foodRowHTML(fd); });
       html += '</div>';
     });
     html += '</div>';
