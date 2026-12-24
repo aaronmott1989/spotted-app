@@ -496,6 +496,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab-btn" role="tab" data-view="meals" aria-selected="true">Meal Plan</button>
     <button class="tab-btn" role="tab" data-view="workout" aria-selected="false">Workout Plan</button>
+    <button class="tab-btn" role="tab" data-view="instructions" aria-selected="false">Instructions</button>
     <button class="tab-btn" role="tab" data-view="checkin" aria-selected="false">Check-In</button>
     <button class="tab-btn" role="tab" data-view="spot" aria-selected="false">Spot</button>
     <button class="tab-btn" role="tab" data-view="numbers" aria-selected="false">My Numbers</button>
@@ -819,6 +820,84 @@
     <h1 class="page-title">Your workout plan</h1>
     <p class="lede">Your split, laid out day by day. Every muscle hit twice a week. Tap "Watch how" on any lift to see it done with clean form.</p>
     <div id="workout-body"></div>
+  </section>
+
+  <!-- ============ INSTRUCTIONS (coach's training methodology — static) ============ -->
+  <section class="panel-view" id="view-instructions">
+    <h1 class="page-title">How to train</h1>
+    <p class="lede">Your coach's method for building muscle. Read it once, then run it every session. Log every set. Beat last time by a rep or a little weight.</p>
+
+    <div class="panel">
+      <h3>Progressive overload</h3>
+      <p>The whole game is progressive overload — adding weight, reps, or intensity over time. Start at the low end of the rep range. Don't add weight until you can hit the <strong>top</strong> of the range with clean form. Target 6–10 reps? Only go heavier once you've done 10 controlled reps.</p>
+      <p>Track every weight and every rep, every exercise. Strict form and tempo beat heavier weight — always.</p>
+    </div>
+
+    <div class="panel">
+      <h3>Reps in reserve (RIR)</h3>
+      <p>RIR is how many reps you've got left in the tank when you rack it.</p>
+      <ul>
+        <li><strong>RIR 1–2</strong> — stop when you could still grind out 1–2 more before failure.</li>
+        <li><strong>Failure</strong> — go until you can't complete another rep with proper form.</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h3>How to perform sets</h3>
+      <p><strong>Warm-up sets</strong> prime your joints, muscles, and nervous system. Build up gradually — don't burn yourself out before the real work. Example ramp for a one-working-set lift:</p>
+      <ul>
+        <li>Set 1 — 50% of working weight × 10</li>
+        <li>Set 2 — 60% × 6–8</li>
+        <li>Set 3 — 70% × 3–6</li>
+        <li>Set 4 — 85–90% × 2–3</li>
+        <li>Then your working set.</li>
+      </ul>
+      <p><strong>Working sets</strong> — push hard inside the prescribed RIR. Start at the bottom of the rep range and work up before you add weight.</p>
+      <p><strong>Rest</strong> — 2–3 min between working sets on compounds (squat, bench); 60–90 sec on isolation (curls, laterals).</p>
+    </div>
+
+    <div class="panel">
+      <h3>Top set / back-off set (2-set lifts)</h3>
+      <ul>
+        <li><strong>Top working set</strong> — your heaviest. Stay in the lower rep range (6–8 or 8–12). Max effort, clean form, RIR 0–1.</li>
+        <li><strong>Back-off set</strong> — slightly lighter, higher reps (12–15 or 14–17). Volume and hypertrophy, controlled and strict, RIR 0–1.</li>
+      </ul>
+      <div class="rule-note">Example — Incline DB Press: top set 80 lb × 10 near failure, back-off 65–70 lb × 14–17.</div>
+    </div>
+
+    <div class="panel">
+      <h3>3-set lifts</h3>
+      <ul>
+        <li><strong>Set 1</strong> — moderate effort, RIR 1–2. Controlled form to prep the later sets.</li>
+        <li><strong>Set 2</strong> — same or slightly heavier, same rep range, closer to failure but still RIR 1–2.</li>
+        <li><strong>Set 3</strong> — to failure. Push to true failure inside the rep range while keeping technique.</li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <h3>Deloading — every 8–10 weeks</h3>
+      <p>A deload is a planned drop in volume and intensity so your body recovers. Skip them and you risk CNS burnout, worse insulin sensitivity, slower gains, and higher injury risk.</p>
+      <p>Chronic training stress keeps cortisol high → digestion suffers. Deloading drops cortisol → better gut health and nutrient absorption. Overtraining also blunts your insulin response; a deload resets it, so the pumps come back when you train again.</p>
+      <p><strong>How to deload:</strong></p>
+      <ul>
+        <li><strong>Weight</strong> — 50–60% of your normal working weight.</li>
+        <li><strong>Intensity</strong> — RIR 3–4. Stop well short of failure.</li>
+        <li><strong>Volume</strong> — 1–2 sets per exercise instead of 2–3.</li>
+        <li><strong>Duration</strong> — 1 week (5–7 training days).</li>
+      </ul>
+      <p>Don't force a deload on the calendar if you still feel fresh. Delay it until performance drops, aches climb, or motivation dips — then take one.</p>
+    </div>
+
+    <div class="callout"><strong>Safety.</strong> Never take presses, squats, or leg press to complete failure. Leave a rep in the tank on anything that can pin you.</div>
+
+    <div class="panel">
+      <h3>Final notes</h3>
+      <ul>
+        <li>Form over heavier weight, every time.</li>
+        <li>Feel fresh? Delay the deload. Once performance drops or motivation dips, take it.</li>
+        <li>Train hard — train smart.</li>
+      </ul>
+    </div>
   </section>
 
   <!-- ============ CHECK-IN ============ -->
@@ -2417,6 +2496,7 @@
   var workoutTF = "week";                 // week | month | year | all
   var openTrend = {};                     // exercise name -> bool (trend expanded)
   var openSwap = {};                      // "<dayKey>::<templateName>" -> bool (swap picker expanded)
+  var openInstructions = false;           // custom-plan instructions panel expanded
 
   // Most recent logged session that contains this exercise (before today's unsaved edits)
   function lastForExercise(name) {
@@ -2571,7 +2651,7 @@
       if (!saved || !saved.days || !saved.days.length || workoutEditing) {
         renderWorkoutBuilder(body); return;
       }
-      renderLoggablePlan(body, { name: "My workout plan", days: saved.days }, false);
+      renderLoggablePlan(body, { name: "My workout plan", days: saved.days, instructions: saved.instructions }, false);
       return;
     }
     var p = load(LS_PROFILE, null);
@@ -2606,6 +2686,15 @@
 
     if (plan.notes && plan.notes.length) {
       html += '<div class="callout"><strong>Built around you.</strong> ' + plan.notes.map(escapeHtml).join(" ") + '</div>';
+    }
+
+    if (plan.instructions) {
+      html += '<div class="panel" style="margin-bottom:14px;">' +
+        '<button type="button" class="mini-link" id="instr-toggle">' + (openInstructions ? "▾ Hide instructions" : "▸ How to run this plan") + '</button>';
+      if (openInstructions) {
+        html += '<div style="white-space:pre-wrap;font-size:13px;line-height:1.55;margin-top:10px;">' + escapeHtml(plan.instructions) + '</div>';
+      }
+      html += '</div>';
     }
 
     html += '<div class="day-tabs">';
@@ -2652,6 +2741,8 @@
     wireWorkout(day.name);
     wireSwap(body);
     wireCardioControls();
+    var instrBtn = document.getElementById("instr-toggle");
+    if (instrBtn) instrBtn.addEventListener("click", function () { openInstructions = !openInstructions; renderWorkout(); });
     var editBtn = document.getElementById("edit-workout");
     if (editBtn) editBtn.addEventListener("click", function () {
       draftWorkout = deepCopyPlan(load(LS_CUSTOM_WORKOUT, null)) || blankWorkoutDraft();
@@ -3019,7 +3110,7 @@
   }
 
   /* ---------- custom WORKOUT: display + builder ---------- */
-  function blankWorkoutDraft() { return { days: [{ name: "Day 1", exercises: [["", ""]] }] }; }
+  function blankWorkoutDraft() { return { days: [{ name: "Day 1", exercises: [["", ""]] }], instructions: "" }; }
   function deepCopyPlan(o) { return o ? JSON.parse(JSON.stringify(o)) : null; }
 
   function renderWorkoutBuilder(body) {
@@ -3045,6 +3136,9 @@
     });
     html += '</div>';
     html += '<button type="button" class="add-line add-day">＋ Add day</button>';
+    html += '<div class="field" style="margin-top:16px;"><label for="wb-instructions">Instructions (optional)</label>' +
+      '<textarea id="wb-instructions" placeholder="Paste your coach\'s notes — warm-up protocol, rep targets, deload plan. Shows as a reference panel while you train.">' +
+      escapeHtml(draftWorkout.instructions || "") + '</textarea></div>';
     html += '<div class="save-bar"><button type="button" class="primary" id="save-workout">Save my plan</button>';
     if (hasSaved) html += '<button type="button" class="ghost" id="cancel-workout">Cancel</button>';
     html += '<span class="save-note" id="wb-note"></span></div>';
@@ -3065,7 +3159,8 @@
       });
       days.push({ name: name, exercises: exercises });
     });
-    draftWorkout = { days: days };
+    var instrEl = body.querySelector("#wb-instructions");
+    draftWorkout = { days: days, instructions: instrEl ? instrEl.value : (draftWorkout.instructions || "") };
   }
 
   function wireWorkoutBuilder(body) {
@@ -3107,7 +3202,7 @@
       syncWorkoutDraft(body);
       var days = draftWorkout.days.filter(function (d) { return d.exercises.length; });
       if (!days.length) { document.getElementById("wb-note").textContent = "Add at least one lift first."; return; }
-      save(LS_CUSTOM_WORKOUT, { days: days });
+      save(LS_CUSTOM_WORKOUT, { days: days, instructions: draftWorkout.instructions || "" });
       workoutEditing = false; activeDay = 0; openTrend = {};
       renderWorkout();
     });
