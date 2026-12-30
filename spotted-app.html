@@ -3259,18 +3259,29 @@
     var saved = load(LS_CUSTOM_MEALS, null);
     if (!saved || !saved.meals || !saved.meals.length || mealsEditing) { renderMealBuilder(body); return; }
     var hasOff = !!(saved.meals_off && saved.meals_off.length);
-    if (mealDayView === "off" && !hasOff) mealDayView = "on";
     var viewOff = mealDayView === "off";
-    var meals = viewOff ? saved.meals_off : saved.meals;
-    var t = viewOff ? saved.totals_off : saved.totals;
     var p = load(LS_PROFILE, null);
     var html = planSwitch("meals");
-    if (hasOff) {
-      html += '<div class="day-tabs">' +
-        '<button class="day-tab" data-dayview="on" aria-selected="' + !viewOff + '">Training day</button>' +
-        '<button class="day-tab" data-dayview="off" aria-selected="' + viewOff + '">Off day</button>' +
-        '</div>';
+    html += '<div class="day-tabs">' +
+      '<button class="day-tab" data-dayview="on" aria-selected="' + !viewOff + '">Training day</button>' +
+      '<button class="day-tab" data-dayview="off" aria-selected="' + viewOff + '">Off day</button>' +
+      '</div>';
+    if (viewOff && !hasOff) {
+      html += '<div class="panel"><h3>My off-day meal plan</h3>' +
+        '<p class="ci-meta" style="margin:0 0 14px;">No off-day plan yet — build one so you know exactly what to change on rest days.</p>' +
+        '<button type="button" class="ghost" id="add-off-day">+ Add an off-day plan</button></div>';
+      body.innerHTML = html;
+      wireModeSwitch(body);
+      body.querySelectorAll(".day-tab").forEach(function (btn) {
+        btn.addEventListener("click", function () { mealDayView = btn.dataset.dayview; renderMeals(); });
+      });
+      document.getElementById("add-off-day").addEventListener("click", function () {
+        draftDayType = "off"; draftMeals = blankMealDraft(); mealsEditing = true; renderMeals();
+      });
+      return;
     }
+    var meals = viewOff ? saved.meals_off : saved.meals;
+    var t = viewOff ? saved.totals_off : saved.totals;
     if (t) {
       html += '<div class="stat-grid">' +
         tile(Math.round(t.calories).toLocaleString(), "kcal", "Daily total") + tile(t.protein, "g", "Protein") +
@@ -3292,7 +3303,6 @@
     else if (!viewOff && saved.note) html += '<div class="rule-note" style="margin-bottom:14px;">' + escapeHtml(saved.note) + '</div>';
     html += '<div class="save-bar"><button type="button" class="ghost" id="edit-meals">' +
       (viewOff ? "Edit off-day plan" : "Edit / replace plan") + '</button>';
-    if (!hasOff) html += '<button type="button" class="ghost" id="add-off-day">+ Add an off-day plan</button>';
     html += '</div>';
     body.innerHTML = html;
     wireModeSwitch(body);
@@ -3303,10 +3313,6 @@
       draftDayType = viewOff ? "off" : "on";
       draftMeals = deepCopyPlan(viewOff ? { meals: saved.meals_off, note: "", totals: saved.totals_off } : { meals: saved.meals, note: saved.note, totals: saved.totals });
       mealsEditing = true; renderMeals();
-    });
-    var addOff = document.getElementById("add-off-day");
-    if (addOff) addOff.addEventListener("click", function () {
-      draftDayType = "off"; draftMeals = blankMealDraft(); mealsEditing = true; renderMeals();
     });
   }
 
